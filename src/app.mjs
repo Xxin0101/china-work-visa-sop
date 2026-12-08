@@ -64,7 +64,7 @@ async function start(session){if(!session?.user)return;
  if(generation!==epoch)return;
  const cid=caseId;queue=new SaveQueue(async(k,v)=>{const field=decodeKey(k);const {error}=await client.rpc('visa_write_field',{p_case:cid,p_kind:field.kind,p_id:field.id,p_field:field.field,p_value:v});if(error)throw error;});
  $('#workspace').replaceChildren(sanitizedDocument(doc.data.html));document.title=c.data.title;bindWorkspace();
- $('#who').textContent=`当前登录：${displayAccount(user.email)} · ${role==='viewer'?'只读':'可编辑'}`;
+ const who=$('#who');if(who)who.textContent=`当前登录：${displayAccount(user.email)} · ${role==='viewer'?'只读':'可编辑'}`;
  await readState();if(!lastRead)throw Error('无法加载共享数据，请重试');
  $('#auth-panel').hidden=true;$('#workspace').hidden=false;$('#session-bar').hidden=false;document.body.classList.remove('signed-out');lock(role==='viewer');
  channel=client.channel('visa-'+cid).on('postgres_changes',{event:'UPDATE',schema:'public',table:'visa_nodes',filter:'case_id=eq.'+cid},()=>readState()).on('postgres_changes',{event:'UPDATE',schema:'public',table:'visa_tasks',filter:'case_id=eq.'+cid},()=>readState()).on('postgres_changes',{event:'UPDATE',schema:'public',table:'visa_fields',filter:'case_id=eq.'+cid},()=>readState()).subscribe(s=>{realtime=s==='SUBSCRIBED';if(s==='CHANNEL_ERROR'||s==='TIMED_OUT')status('实时连接暂不可用 · 使用 5 秒轮询');});
