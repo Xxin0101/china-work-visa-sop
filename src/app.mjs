@@ -1,6 +1,7 @@
 import {createClient} from '@supabase/supabase-js';
 import {SaveQueue,decodeKey,csvCell} from './core.mjs';
 import {setupNavigation} from './navigation.mjs';
+import {enhanceWorkspace} from './layout.mjs';
 import {update,calc,iso,bindGantt} from './view.mjs';
 const config=__CONFIG__;
 const ACCOUNT_DOMAIN='@visa-sop.local';
@@ -12,8 +13,8 @@ const status=(text,error=false)=>{const el=$('#connection-status');el.textConten
 const message=text=>$('#auth-message').textContent=text;
 function lock(disabled){for(const b of bindings)b.el.disabled=disabled;}
 function render(){if(!caseId||!document.querySelector('.state'))return;for(const b of bindings){if(document.activeElement===b.el)continue;const val=store[b.key];if(b.kind==='check')b.el.checked=val===true;else b.el.value=val??(b.key==='date-today'?iso(new Date()):b.el.tagName==='SELECT'?'未开始':'');}
- for(const el of $$('.state')){const title=store['field-title-'+el.dataset.key];if(title!==undefined)el.closest('tr').querySelector('strong').textContent=title;}
- for(const el of $$('.checktask')){const text=store['task-text-'+el.dataset.check];if(text!==undefined)el.closest('.checkline').querySelector('span').textContent=text;}
+ for(const el of $$('.state')){const title=store['field-title-'+el.dataset.key];const strong=el.closest('tr')?.querySelector('strong');if(strong&&title!==undefined&&title.trim()&&title.replaceAll('中介','顾问')!==strong.dataset.origTitle)strong.textContent=title.replaceAll('中介','顾问');}
+ for(const el of $$('.checktask')){const text=store['task-text-'+el.dataset.check];if(text!==undefined)el.closest('.checkline').querySelector('span').textContent=String(text).replaceAll('中介','顾问');}
  update();calc();}
 function bind(el,key,kind='value'){bindings.push({el,key,kind});el.disabled=true;
  el.addEventListener('input',()=>{if(!queue||role==='viewer')return;queue.put(key,kind==='check'?el.checked:el.value);store[key]=kind==='check'?el.checked:el.value;status(`有 ${queue.size} 项修改尚未同步`,true);update();calc();});
@@ -27,12 +28,11 @@ function bindWorkspace(){bindings=[];
  for(const el of $$('.editfield'))bind(el,'field-'+el.dataset.field);
  for(const el of $$('.checktask'))bind(el,'check-'+el.dataset.check,'check');
  for(const id of ['wp','rp','leave','entry','staydate','today','cancel','accept','exit'])bind($('#'+id),'date-'+id);
- for(const el of $$('.state')){const id=el.dataset.key,details=document.createElement('details');details.className='editor-extra';const summary=document.createElement('summary');summary.textContent='编辑节点任务及申请编号';details.append(summary);el.parentElement.append(details);addInput(details,'申请编号','field-application-'+id);addInput(details,'节点任务名称','field-title-'+id);addInput(details,'补充材料及任务说明','field-description-'+id,'text',true);}
- for(const el of $$('.checktask')){const details=document.createElement('details');details.className='editor-extra';const summary=document.createElement('summary');summary.textContent='修改此项材料 / 分工';details.append(summary);el.closest('.checkline').after(details);addInput(details,'材料及任务内容','task-text-'+el.dataset.check,'text',true);}
+ for(const el of $$('.state')){const id=el.dataset.key,details=document.createElement('details');details.className='editor-extra';const summary=document.createElement('summary');summary.textContent='更多字段（申请编号 / 任务名 / 说明）▾';details.append(summary);const host=el.closest('td')?.querySelector('.meta-fields')||el.parentElement;host.append(details);addInput(details,'申请编号','field-application-'+id);addInput(details,'节点任务名称','field-title-'+id);addInput(details,'补充材料及任务说明','field-description-'+id,'text',true);}
+ for(const el of $$('.checktask')){const details=document.createElement('details');details.className='editor-extra';const summary=document.createElement('summary');summary.textContent='修改此项任务内容 ▾';details.append(summary);el.closest('.checkline').after(details);addInput(details,'任务内容','task-text-'+el.dataset.check,'text',true);}
  $('#export').onclick=exportCSV;$('#sharelink').onclick=async()=>{try{await navigator.clipboard.writeText(location.origin+location.pathname);status('共享链接已复制')}catch{status('请复制浏览器地址栏中的网址')}};
  for(const b of $$('.tools .btn'))if(b.textContent.includes('打印'))b.onclick=()=>window.print();
- const ab=$('#auditbtn');if(ab){ab.hidden=false;ab.onclick=showAudit;}
- bindGantt();setupNavigation();
+ const ab=$('#auditbtn');if(ab){ab.hidden=false;ab.onclick=showAudit;}bindGantt();setupNavigation();
 }
 function sanitizedDocument(html){const template=document.createElement('template');template.innerHTML=html;
  for(const el of template.content.querySelectorAll('script,iframe,object,embed,form,base,link,style,meta'))el.remove();
@@ -65,7 +65,7 @@ async function start(session){if(!session?.user)return;
  const [doc,c]=await Promise.all([client.from('visa_documents').select('html').eq('case_id',caseId).single(),client.from('visa_cases').select('title').eq('id',caseId).single()]);if(doc.error||c.error)throw doc.error||c.error;
  if(generation!==epoch)return;
  const cid=caseId;queue=new SaveQueue(async(k,v)=>{const field=decodeKey(k);const {error}=await client.rpc('visa_write_field',{p_case:cid,p_kind:field.kind,p_id:field.id,p_field:field.field,p_value:v});if(error)throw error;});
- $('#workspace').replaceChildren(sanitizedDocument(doc.data.html));document.title=c.data.title;bindWorkspace();
+ $('#workspace').replaceChildren(sanitizedDocument(doc.data.html));enhanceWorkspace();document.title=c.data.title;bindWorkspace();
  const who=$('#who');if(who)who.textContent=`当前登录：${displayAccount(user.email)} · ${role==='viewer'?'只读':'可编辑'}`;
  await readState();if(!lastRead)throw Error('无法加载共享数据，请重试');
  $('#auth-panel').hidden=true;$('#workspace').hidden=false;$('#session-bar').hidden=false;document.body.classList.remove('signed-out');lock(role==='viewer');
@@ -76,7 +76,7 @@ async function start(session){if(!session?.user)return;
 async function clearWorkspace(){epoch++;clearInterval(timer);if(channel){await client.removeChannel(channel);channel=null;}caseId=null;user=null;queue=null;bindings=[];store={};loading=false;lastRead=0;realtime=false;$('#workspace').replaceChildren();$('#workspace').hidden=true;$('#session-bar').hidden=true;$('#auth-panel').hidden=false;document.body.className='signed-out';document.title='外国人来华工作许可及签证办理全景图';}
 async function showAudit(){const {data,error}=await client.from('visa_audit').select('actor_label,changed_at,entity_id,field,old_value,new_value').eq('case_id',caseId).order('id',{ascending:false}).limit(100);if(error){status('读取修改记录失败',true);return;}
  const dialog=document.createElement('dialog'),h=document.createElement('h3');h.textContent='最近 100 条修改记录';dialog.append(h);for(const item of data){const p=document.createElement('pre');p.textContent=`${item.changed_at} · ${displayAccount(item.actor_label)}\n${item.entity_id} / ${item.field}\n修改前：${JSON.stringify(item.old_value)}\n修改后：${JSON.stringify(item.new_value)}`;dialog.append(p);}const close=document.createElement('button');close.textContent='关闭';close.onclick=()=>dialog.close();dialog.append(close);dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();}
-function exportCSV(){const rows=[['流程','节点','主责','对接方','时间节点','状态','实际责任人','计划日期','实际日期','申请编号','材料清单','任务说明','备注']];for(const el of $$('.state')){const row=el.closest('tr'),td=row.querySelectorAll('td'),id=el.dataset.key;rows.push([id,td[0].querySelector('strong').textContent,td[1].textContent,td[2].textContent,td[3].textContent,el.value,store['field-owner-'+id],store['field-due-'+id],store['field-done-'+id],store['field-application-'+id],[...row.querySelectorAll('.checkline')].map(l=>(l.querySelector('input').checked?'[完成] ':'[待办] ')+l.querySelector('span').textContent).join('\n'),store['field-description-'+id],store['note-'+id]]);}
+function exportCSV(){const rows=[['流程','步骤','主责人','对接方','状态','实际责任人','计划日期','实际日期','申请编号','任务清单','任务说明','备注']];for(const el of $$('.state')){const row=el.closest('tr'),td=row.querySelectorAll('td'),id=el.dataset.key;rows.push([id,td[0].querySelector('strong').textContent,td[1].textContent.trim(),td[2].textContent.trim(),el.value,store['field-owner-'+id],store['field-due-'+id],store['field-done-'+id],store['field-application-'+id],[...row.querySelectorAll('.checkline')].map(l=>(l.querySelector('input').checked?'[完成] ':'[待办] ')+l.querySelector('span').textContent).join('\n'),store['field-description-'+id],store['note-'+id]]);}
  const url=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='visa_sop_progress.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);if(queue.size)status('已导出当前页面（包含尚未同步的修改）',true);}
 $('#login-form').onsubmit=async e=>{e.preventDefault();if(!client){message('服务尚未配置，请联系管理员');return;}$('#login-button').disabled=true;message('正在登录…');try{await clearWorkspace();const {data,error}=await client.auth.signInWithPassword({email:toAuthEmail($('#email').value),password:$('#password').value});if(error)throw error;$('#password').value='';await start(data.session);}catch(e){message('登录失败：'+e.message);}finally{$('#login-button').disabled=false;}};
 $('#logout').onclick=async()=>{if(queue?.size&&!confirm('还有未同步修改。退出将丢弃本页未提交内容，是否继续？'))return;const {error}=await client.auth.signOut({scope:'local'});await clearWorkspace();message(error?'已清除本页内容；退出请求失败，请关闭此浏览器标签页':'已退出登录');};
